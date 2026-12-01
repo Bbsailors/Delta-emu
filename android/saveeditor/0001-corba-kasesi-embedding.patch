@@ -1,0 +1,973 @@
+diff --git a/src/assets/flags/flag-tr.svg b/src/assets/flags/flag-tr.svg
+new file mode 100644
+index 0000000..d732244
+--- /dev/null
++++ b/src/assets/flags/flag-tr.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" width="190" height="130" viewBox="0 -30000 90000 60000"><path fill="#E30A17" d="M0-30000h90000v60000H0z"/><circle cx="22500" r="15000" fill="#fff"/><circle cx="26250" r="12000" fill="#E30A17"/><path fill="#fff" d="m28125 0 9969.8-3239.3-6161.4 8481 0-10483.3 6161.4 8481z"/></svg>
+diff --git a/src/components/Header.tsx b/src/components/Header.tsx
+index e01b2a7..ab5bda0 100644
+--- a/src/components/Header.tsx
++++ b/src/components/Header.tsx
+@@ -17,6 +17,7 @@ import Tenna from '@assets/tenna.svg?react';
+ import { useKeyboardShortcuts } from '@hooks';
+ import { getAppEnvironment } from '@utils';
+ import { useTranslation } from '../i18n';
++import { isEmbedded } from '../corba';
+ 
+ const Upload = lazy(() =>
+   import('./Upload').then((module) => ({ default: module.Upload })),
+@@ -108,7 +109,7 @@ export function Header() {
+             </div>
+           </button>
+ 
+-          <InlineGroup className="hidden sm:flex">
++          <InlineGroup className={isEmbedded ? 'hidden' : 'hidden sm:flex'}>
+             <div className="flex leading-none justify-center items-center">
+               <div className="tenna-logo w-12 h-12 text-text-2">
+                 <Tenna />
+@@ -126,9 +127,11 @@ export function Header() {
+         </div>
+ 
+         <InlineGroup className="w-full flex justify-end min-w-0">
+-          <div className="flex min-w-0 items-center gap-1.5">
+-            <SaveSelector />
+-          </div>
++          {!isEmbedded && (
++            <div className="flex min-w-0 items-center gap-1.5">
++              <SaveSelector />
++            </div>
++          )}
+           <OverflowMenu
+             className="sm:hidden"
+             label={t('ui.header.moreActions', 'More actions')}
+@@ -147,13 +150,17 @@ export function Header() {
+                 disabled: !hasSave || !canRedo,
+                 onSelect: redo,
+               },
+-              {
+-                id: 'share',
+-                label: t('ui.header.share', 'Share'),
+-                icon: <ShareIcon />,
+-                disabled: !hasSave,
+-                onSelect: () => setIsShareOpen(true),
+-              },
++              ...(isEmbedded
++                ? []
++                : [
++                    {
++                      id: 'share',
++                      label: t('ui.header.share', 'Share'),
++                      icon: <ShareIcon />,
++                      disabled: !hasSave,
++                      onSelect: () => setIsShareOpen(true),
++                    },
++                  ]),
+             ]}
+           />
+           <IconButton
+@@ -172,39 +179,43 @@ export function Header() {
+             disabled={!hasSave || !canRedo}
+             onClick={redo}
+           />
+-          <IconButton
+-            accent="purple"
+-            label={t('ui.header.share', 'Share')}
+-            icon={<ShareIcon />}
+-            className="hidden sm:block"
+-            disabled={!hasSave}
+-            onClick={() => setIsShareOpen(true)}
+-          />
+-          {isShareOpen && (
+-            <Suspense fallback={null}>
+-              <Share isOpen={isShareOpen} setOpen={setIsShareOpen} />
+-            </Suspense>
+-          )}
+-          <IconButton
+-            accent="green"
+-            label={t('ui.header.downloadSave', 'Download save')}
+-            icon={<DownloadIcon />}
+-            disabled={!hasSave}
+-            onClick={() => setIsDownloadOpen(true)}
+-          />
+-          <Suspense fallback={null}>
+-            <Download isOpen={isDownloadOpen} setOpen={setIsDownloadOpen} />
+-          </Suspense>
+-          <IconButton
+-            accent="blue"
+-            label={t('ui.header.uploadSave', 'Upload save')}
+-            icon={<UploadIcon />}
+-            onClick={() => setIsUploadOpen(true)}
+-          />
+-          {isUploadOpen && (
+-            <Suspense fallback={null}>
+-              <Upload isOpen={isUploadOpen} setOpen={setIsUploadOpen} />
+-            </Suspense>
++          {!isEmbedded && (
++            <>
++              <IconButton
++                accent="purple"
++                label={t('ui.header.share', 'Share')}
++                icon={<ShareIcon />}
++                className="hidden sm:block"
++                disabled={!hasSave}
++                onClick={() => setIsShareOpen(true)}
++              />
++              {isShareOpen && (
++                <Suspense fallback={null}>
++                  <Share isOpen={isShareOpen} setOpen={setIsShareOpen} />
++                </Suspense>
++              )}
++              <IconButton
++                accent="green"
++                label={t('ui.header.downloadSave', 'Download save')}
++                icon={<DownloadIcon />}
++                disabled={!hasSave}
++                onClick={() => setIsDownloadOpen(true)}
++              />
++              <Suspense fallback={null}>
++                <Download isOpen={isDownloadOpen} setOpen={setIsDownloadOpen} />
++              </Suspense>
++              <IconButton
++                accent="blue"
++                label={t('ui.header.uploadSave', 'Upload save')}
++                icon={<UploadIcon />}
++                onClick={() => setIsUploadOpen(true)}
++              />
++              {isUploadOpen && (
++                <Suspense fallback={null}>
++                  <Upload isOpen={isUploadOpen} setOpen={setIsUploadOpen} />
++                </Suspense>
++              )}
++            </>
+           )}
+         </InlineGroup>
+       </div>
+diff --git a/src/corba.ts b/src/corba.ts
+new file mode 100644
+index 0000000..4052a18
+--- /dev/null
++++ b/src/corba.ts
+@@ -0,0 +1,187 @@
++// Çorba Kasesi embedding: when the editor runs inside the Android app, the app hands over one save
++// through `window.CorbaBridge` and reads the edited files back through `window.corbaExport()`.
++// Altered from the original Tenna Editor (zlib License), see the app's butterscotch-patches.
++import type { Save } from '@types';
++import { useHistory, useSave, useUi } from '@store';
++import { saveStorage } from '@services';
++import {
++  buildCellsFromTargets,
++  cloneSaveForTarget,
++  discoverImportCandidates,
++  extractGamePayload,
++  generateDrIni,
++  getUraBoss,
++  serializeSave,
++  type SaveExportTarget,
++} from '@utils';
++
++interface CorbaBridge {
++  /** JSON: { files: { [relativePath]: content } } with the save file and its dr.ini */
++  getSave(): string;
++  /** CSS overriding the theme variables with the app's current colors */
++  getThemeCss(): string;
++  /** The save is loaded and the editor is on screen */
++  onReady(): void;
++  onError(message: string): void;
++}
++
++declare global {
++  interface Window {
++    CorbaBridge?: CorbaBridge;
++    corbaExport?: () => string;
++    corbaIsDirty?: () => boolean;
++  }
++}
++
++export const corbaBridge: CorbaBridge | undefined = window.CorbaBridge;
++export const isEmbedded = corbaBridge !== undefined;
++
++let lastWritten = '';
++
++const SAVE_FILE_PATTERN = /filech([1-5])_([0-5])(_b)?$/i;
++
++/** The path of the file the save was opened from, relative to the game's save folder. */
++function sourcePath(save: Save): string {
++  const source = save.meta.source;
++  return source?.platform === 'pc' && source.fileName
++    ? source.fileName
++    : `filech${save.meta.chapter}_0`;
++}
++
++/**
++ * Always writes back to the file the save came from: its chapter and slot come from the file name,
++ * even if they were changed in the editor.
++ */
++function exportTarget(save: Save): SaveExportTarget {
++  const match = sourcePath(save).match(SAVE_FILE_PATTERN);
++  if (!match) {
++    return {
++      save,
++      chapter: save.meta.chapter,
++      slot: save.meta.slot,
++      isCompletionSave: save.meta.isCompletionSave,
++      isSideB: save.meta.isSideB,
++    };
++  }
++  const rawSlot = Number(match[2]);
++  return {
++    save,
++    chapter: Number(match[1]) as SaveExportTarget['chapter'],
++    slot: (rawSlot % 3) as SaveExportTarget['slot'],
++    isCompletionSave: rawSlot >= 3,
++    isSideB: match[3] !== undefined,
++  };
++}
++
++function serializeCurrent(): string | null {
++  const save = useSave.getState().save;
++  return save ? serializeSave(cloneSaveForTarget(exportTarget(save))) : null;
++}
++
++export function applyCorbaTheme() {
++  if (!corbaBridge) return;
++  const style = document.createElement('style');
++  style.textContent = corbaBridge.getThemeCss();
++  document.head.appendChild(style);
++  document.documentElement.dataset.corba = '';
++}
++
++/** Replaces whatever the editor had stored with the save the app handed over. */
++export async function loadCorbaSave() {
++  if (!corbaBridge) return;
++
++  await new Promise<void>((resolve) => {
++    if (useSave.getState().hasInitialized) return resolve();
++    const unsubscribe = useSave.subscribe((state) => {
++      if (!state.hasInitialized) return;
++      unsubscribe();
++      resolve();
++    });
++  });
++
++  for (const stored of await saveStorage.getAll()) {
++    await saveStorage.remove(stored.meta.id);
++  }
++  useUi.getState().updateUi((ui) => (ui.sidebar.open = false));
++
++  const { files } = JSON.parse(corbaBridge.getSave()) as {
++    files: Record<string, string>;
++  };
++  const uploads = Object.entries(files).map(([path, content]) => {
++    const name = path.split('/').at(-1) ?? path;
++    return {
++      file: new File([content], name),
++      relativePath: path,
++      sourceLabel: name,
++      sourceKind: 'folder' as const,
++    };
++  });
++
++  const result = await discoverImportCandidates(uploads);
++  const candidate = result.candidates.find((c) => c.save && !c.error);
++  if (!candidate?.save) {
++    throw new Error(
++      result.candidates[0]?.error ??
++        result.sourceErrors.join('\n') ??
++        'Save could not be read',
++    );
++  }
++
++  const save = candidate.save;
++  save.meta.chapter = candidate.chapter;
++  save.meta.slot = candidate.slot;
++  save.meta.isCompletionSave = candidate.isCompletionSave;
++  save.meta.isSideB = candidate.isSideB;
++  save.meta.name = candidate.defaultName;
++  save.meta.importedUraBoss = getUraBoss(save, candidate.chapter);
++  save.meta.baseline = {
++    capturedAt: new Date(),
++    source: 'upload',
++    payload: extractGamePayload(save),
++  };
++  save.meta.source = {
++    platform: 'pc',
++    fileName: candidate.sourcePath,
++    drIni: candidate.pcDrIni,
++  };
++
++  await saveStorage.set(save.meta.id, save);
++  useSave.getState().setSave(save);
++  useHistory.getState().clear();
++  lastWritten = serializeCurrent() ?? '';
++}
++
++/**
++ * The edited save as JSON: { files: { [relativePath]: content } }. The save keeps its original file
++ * name and folder, dr.ini only gets this slot's entry updated.
++ */
++window.corbaExport = () => {
++  const save = useSave.getState().save;
++  if (!save) return JSON.stringify({ files: {} });
++
++  const target = exportTarget(save);
++  const path = sourcePath(save);
++  const folder = path.includes('/')
++    ? path.slice(0, path.lastIndexOf('/') + 1)
++    : '';
++  const content = serializeSave(cloneSaveForTarget(target));
++  const drIni =
++    save.meta.source?.platform === 'pc' ? save.meta.source.drIni : undefined;
++  const cells = buildCellsFromTargets([target]).filter((cell) => cell.save);
++
++  lastWritten = content;
++  return JSON.stringify({
++    files: {
++      [path]: content,
++      [drIni?.fileName ?? `${folder}dr.ini`]: generateDrIni(
++        cells,
++        drIni?.content ?? '',
++      ),
++    },
++  });
++};
++
++window.corbaIsDirty = () => {
++  const current = serializeCurrent();
++  return current !== null && current !== lastWritten;
++};
+diff --git a/src/i18n/index.ts b/src/i18n/index.ts
+index ff0b549..09409cd 100644
+--- a/src/i18n/index.ts
++++ b/src/i18n/index.ts
+@@ -44,6 +44,10 @@ export const SUPPORTED_LOCALES = {
+     displayName: 'Italian',
+     flag: 'it',
+   },
++  tr: {
++    displayName: 'Türkçe',
++    flag: 'tr',
++  },
+ } as const;
+ 
+ export type Locale = UiLocale;
+@@ -59,6 +63,7 @@ const LOCALE_LOADERS: Record<
+ > = {
+   ko: () => import('./locales/ko.json'),
+   it: () => import('./locales/it.json'),
++  tr: () => import('./locales/tr.json'),
+ };
+ 
+ const TRANSLATIONS: Partial<Record<LoadableLocale, TranslationDictionary>> = {};
+diff --git a/src/i18n/locales/tr.json b/src/i18n/locales/tr.json
+new file mode 100644
+index 0000000..37ffd70
+--- /dev/null
++++ b/src/i18n/locales/tr.json
+@@ -0,0 +1,511 @@
++{
++  "ui.settings.title": "Ayarlar",
++  "ui.settings.general": "Genel",
++  "ui.settings.sound": "Ses",
++  "ui.settings.soundDescription": "Kayıtları düzenlerken oyundaki ses efektlerini çalar.",
++  "ui.settings.soundEffects": "Ses efektleri",
++  "ui.settings.enableDeveloperMode": "Geliştirici modunu aç",
++  "ui.settings.backupRestore": "Yedekle ve Geri Yükle",
++  "ui.settings.backupRestoreDescription": "Tüm kayıt verilerini bir JSON dosyasına aktar ya da bir yedekten geri yükle.",
++  "ui.settings.exportAllSaves": "Tüm Kayıtları Dışa Aktar",
++  "ui.settings.importSaves": "Kayıtları İçe Aktar",
++  "ui.settings.language": "Dil",
++  "ui.settings.languageDescription": "Düzenleyicinin hangi dili kullanacağını seç. Çevrilmemiş metinler İngilizce gösterilir.",
++  "ui.settings.languagePlaceholder": "Dil seç...",
++  "ui.settings.exportFailed": "Kayıtlar dışa aktarılamadı",
++  "ui.settings.importSuccess": "{imported} kayıt içe aktarıldı ({skipped} atlandı)",
++  "ui.settings.importFailedGeneric": "Yedek dosyası içe aktarılamadı",
++  "ui.settings.dataPacks.title": "Veri paketleri",
++  "ui.settings.dataPacks.description": "Veri paketlerini buradan içe aktar, sonra bir kaydın Genel Bakış sayfasından etkinleştir.",
++  "ui.settings.dataPacks.import": "Veri paketi içe aktar",
++  "ui.settings.dataPacks.empty": "İçe aktarılmış veri paketi yok.",
++  "ui.settings.dataPacks.imported": "{name} içe aktarıldı. Girdi sayısı: {count}.",
++  "ui.settings.dataPacks.replaced": "{name} değiştirildi. Girdi sayısı: {count}.",
++  "ui.settings.dataPacks.count": "Girdi sayısı: {count}",
++  "ui.settings.dataPacks.modVersion": "Sürüm: {version}",
++  "ui.settings.dataPacks.remove": "Paketi kaldır",
++  "ui.settings.dataPacks.errorGeneric": "Bu veri paketi içe aktarılamadı. Dosyayı kontrol edip tekrar dene.",
++  "ui.settings.dataPacks.errorFileSize": "Bu paket içe aktarılamadı. Dosyalar en fazla 1 MB olabilir.",
++  "ui.settings.dataPacks.errorJson": "Bu paket içe aktarılamadı. Geçerli bir JSON dosyası seç.",
++  "ui.settings.dataPacks.errorRoot": "Bu paket içe aktarılamadı. JSON kökü bir nesne olmalı.",
++  "ui.settings.dataPacks.errorVersion": "{version} sürümündeki veri paketi içe aktarılamadı. Bu düzenleyici {supported} sürümünü destekliyor.",
++  "ui.settings.dataPacks.errorData": "Bu paket içe aktarılamadı. Veriler türe göre gruplanmış bir nesne olmalı.",
++  "ui.settings.dataPacks.errorEmpty": "Bu paket içe aktarılamadı. En az bir veri girdisi ekle.",
++  "ui.settings.dataPacks.errorTooManyEntries": "Bu paket içe aktarılamadı. Paketlerde en fazla {max} girdi olabilir.",
++  "ui.settings.dataPacks.errorEntry": "{entry} bir nesne olmalı.",
++  "ui.settings.dataPacks.errorType": "Bu paket içe aktarılamadı. {type} desteklenen bir veri türü değil.",
++  "ui.settings.dataPacks.errorGroup": "{type} veri grubu bir nesne olmalı.",
++  "ui.settings.dataPacks.errorEntryKey": "{entry} geçerli bir veri paketi anahtarı değil. 1 ile 64 arası harf, rakam ya da alt çizgi kullan.",
++  "ui.settings.dataPacks.errorEntryId": "{entry} kimliği 1 ya da daha büyük bir tam sayı olmalı.",
++  "ui.settings.dataPacks.errorDisplayName": "{entry} için bir görünen ad olmalı.",
++  "ui.settings.dataPacks.errorDisplayNameLength": "{entry} görünen adı en fazla {max} karakter olabilir.",
++  "ui.settings.dataPacks.errorDescription": "{entry} açıklaması metin olmalı.",
++  "ui.settings.dataPacks.errorDescriptionLength": "{entry} açıklaması en fazla {max} karakter olabilir.",
++  "ui.settings.dataPacks.errorAbility": "{entry} yeteneği metin olmalı.",
++  "ui.settings.dataPacks.errorAbilityLength": "{entry} yeteneği en fazla {max} karakter olabilir.",
++  "ui.settings.dataPacks.errorChapters": "{entry} bölümleri, 1 ile 5 arası bölüm numaralarından oluşan boş olmayan bir liste olmalı.",
++  "ui.settings.dataPacks.errorDuplicate": "{type} içinde {id} kimliği birden fazla kez tanımlanmış.",
++  "ui.settings.dataPacks.errorPackId": "Bu paket içe aktarılamadı. Benzersiz bir paket kimliği ekle.",
++  "ui.settings.dataPacks.errorPackName": "Bu paket içe aktarılamadı. Bir paket adı ekle.",
++  "ui.settings.dataPacks.errorModVersion": "Veri paketi sürümü metin içermeli.",
++  "ui.settings.dataPacks.errorStats": "{entry} istatistikleri -999 ile 999 arası tam sayı saldırı, savunma ve büyü değerleri içermeli.",
++  "ui.settings.dataPacks.errorIntegerRange": "{entry} {field} değeri {min} ile {max} arası bir tam sayı olmalı.",
++  "ui.settings.dataPacks.errorCharacters": "{entry} karakterleri, karakter adlarından oluşan boş olmayan bir liste olmalı.",
++  "ui.settings.dataPacks.errorCharacterName": "{entry} karakterleri bilinmeyen bir ad içeriyor: {name}.",
++  "ui.settings.dataPacks.errorHealByCharacter": "{entry} {field}, karakter adlarını iyileştirme değerlerine eşleyen bir nesne olmalı.",
++  "ui.settings.dataPacks.errorExtraHeal": "{entry} extraHeal; host, character ve amount içeren bir nesne olmalı.",
++  "ui.settings.dataPacks.errorOverworld": "{entry} overworld, iyileştirme değerlerinden oluşan bir nesne olmalı.",
++  "ui.settings.dataPacks.errorUnknownField": "{entry} desteklenmeyen bir alan içeriyor: {field}.",
++  "ui.settings.dataPacks.errorIcon": "{entry} simgesi geçerli bir ekipman simgesi kimliği olmalı.",
++  "ui.settings.dataPacks.errorIntegerList": "{entry} {field}, tam sayılardan oluşan bir liste olmalı.",
++  "ui.settings.dataPacks.errorValueRules": "{entry} valueRules bir nesne olmalı.",
++  "ui.settings.dataPacks.errorInteger": "{entry} {field} bir tam sayı olmalı.",
++  "ui.settings.dataPacks.errorValueMap": "{entry} valueRules.map, tam sayıları etiketlere eşlemeli.",
++  "ui.settings.dataPacks.errorBoolean": "{entry} {field} true ya da false olmalı.",
++  "ui.settings.dataPacks.errorBooleanMap": "{entry} valueRules.booleanMap geçersiz.",
++  "ui.settings.dataPacks.errorValueType": "{entry} valueType; boolean, number, map ya da color olmalı.",
++  "ui.flag.numberPlaceholder": "Sayı gir...",
++  "ui.flag.mapPlaceholder": "Değer seç...",
++  "ui.dataPacks.activationConflict": "Bu paketler aynı kimlikleri tanımlıyor: {packs}. Önce çakışan paketlerden birini devre dışı bırak.",
++  "ui.dataPacks.noneInstalled": "Paketleri Ayarlar'dan içe aktar, sonra bu kayıt için etkinleştir.",
++  "ui.dataPacks.missing": "Paket eksik. Katalog verilerini geri getirmek için Ayarlar'dan içe aktar.",
++  "ui.dataPacks.conflict": "Kimlikleri seçili başka bir paketle çakıştığı için paket devre dışı. Düzeltmek için çakışan paketlerden birini devre dışı bırak.",
++  "ui.dataPacks.versionMismatch": "Sürüm farklı. Beklenen: {expected}. Yüklü: {installed}.",
++  "ui.dataPacks.unspecifiedVersion": "Belirtilmemiş",
++  "ui.dataPacks.acceptVersion": "Yüklü sürümü kabul et",
++  "ui.dataPacks.title": "Veri paketleri",
++  "ui.dataPacks.activationDescription": "Bu kaydın kullanacağı paketleri seç.",
++  "ui.dataPacks.errorReferences": "Veri paketi referansları bir liste olmalı.",
++  "ui.dataPacks.errorReference": "Her veri paketi referansı bir nesne olmalı.",
++  "ui.dataPacks.errorDuplicateReferences": "Veri paketi referanslarında tekrarlanan kimlikler var.",
++  "ui.nav.about": "Hakkında",
++  "ui.nav.armors": "Zırhlar",
++  "ui.nav.attributions": "Atıflar",
++  "ui.nav.changelog": "Değişiklikler",
++  "ui.nav.chapter1": "Bölüm 1",
++  "ui.nav.chapter2": "Bölüm 2",
++  "ui.nav.chapter3": "Bölüm 3",
++  "ui.nav.chapter4": "Bölüm 4",
++  "ui.nav.chapter5": "Bölüm 5",
++  "ui.nav.consumables": "Tüketilebilirler",
++  "ui.nav.devtools": "Geliştirici araçları",
++  "ui.nav.flags": "Bayraklar",
++  "ui.nav.home": "Ana Sayfa",
++  "ui.nav.inventory": "Envanter",
++  "ui.nav.keyItems": "Önemli Eşyalar",
++  "ui.nav.kris": "Kris",
++  "ui.nav.license": "Lisans",
++  "ui.nav.lightWorld": "Aydınlık Dünya",
++  "ui.nav.noelle": "Noelle",
++  "ui.nav.overview": "Genel Bakış",
++  "ui.nav.party": "Takım",
++  "ui.nav.ralsei": "Ralsei",
++  "ui.nav.recruits": "Askerler",
++  "ui.nav.settings": "Ayarlar",
++  "ui.nav.story": "Hikâye",
++  "ui.nav.susie": "Susie",
++  "ui.nav.weapons": "Silahlar",
++  "ui.nav.welcome": "Hoş Geldin",
++  "ui.common.noOptionsFound": "Seçenek bulunamadı",
++  "ui.common.unknown": "Bilinmiyor",
++  "ui.common.dataPackSource": "Veri paketi: {name}",
++  "ui.common.empty": "Boş",
++  "ui.common.invalid": "Geçersiz",
++  "ui.common.none": "Yok",
++  "ui.common.selectOption": "Bir seçenek seç...",
++  "ui.common.copyLinkToSection": "#{id} bağlantısını kopyala",
++  "ui.common.linkCopied": "Bağlantı kopyalandı.",
++  "ui.common.linkCopyFailed": "Bağlantı kopyalanamadı.",
++  "ui.guard.developerModeDisabled": "Geliştirici modu açık değil",
++  "ui.guard.noSaveLoaded": "Yüklü bir kayıt yok",
++  "ui.guard.wrongChapter": "Bu sayfa bu bölümde kullanılamaz",
++  "ui.header.downloadSave": "Kaydı indir",
++  "ui.header.moreActions": "Diğer işlemler",
++  "ui.header.redo": "Yinele",
++  "ui.header.toggleSidebar": "Kenar çubuğunu aç/kapat",
++  "ui.header.toggleSidebarRetraction": "Kenar çubuğunu daralt/genişlet",
++  "ui.header.undo": "Geri al",
++  "ui.header.share": "Paylaş",
++  "ui.share.added": "Paylaşılan kayıt eklendi",
++  "ui.share.addSave": "Kaydı ekle",
++  "ui.share.goHome": "Düzenleyiciye git",
++  "ui.share.invalidLink": "Bu paylaşım bağlantısı geçersiz ya da eksik.",
++  "ui.share.invalidTitle": "Bu Bağlantı Okunamıyor",
++  "ui.share.playerName": "Oyuncu adı",
++  "ui.share.untitled": "Adsız kayıt",
++  "ui.share.importTitle": "Paylaşılan Kaydı Ekle",
++  "ui.share.authorLabel": "Yazar",
++  "ui.share.descriptionLabel": "Açıklama",
++  "ui.share.authorPlaceholder": "İsteğe bağlı",
++  "ui.share.descriptionPlaceholder": "İsteğe bağlı",
++  "ui.share.copied": "Paylaşım bağlantısı kopyalandı",
++  "ui.share.copyFailed": "Bağlantı kopyalanamadı",
++  "ui.share.copyLink": "Bağlantıyı kopyala",
++  "ui.share.playtime": "Oynama süresi",
++  "ui.share.room": "Oda",
++  "ui.share.sharedAt": "Paylaşıldı",
++  "ui.share.completionLabel": "Tamamlanmış",
++  "ui.share.yes": "Evet",
++  "ui.share.no": "Hayır",
++  "ui.share.plot": "Hikâye noktası",
++  "ui.share.name": "Ad",
++  "ui.share.slot": "Slot",
++  "ui.share.explanation": "Kaydın tamamı bağlantının içine yazılır, kod da aynı bağlantıyı taşır. Kayıt verisi cihazında kalır, hiçbir sunucuya gönderilmez. Kaydın bir kopyasını başka bir cihazda açmak için bağlantıyı ya da kodu paylaş.",
++  "ui.share.revokeWarning": "Bu kaydı paylaştıktan sonra paylaşımı geri alamazsın.",
++  "ui.share.tooLong": "Bu bağlantı, bazı mesajlaşma uygulamalarının kesebileceği kadar uzun.",
++  "ui.share.title": "Kaydı Paylaş",
++  "ui.share.defaultName": "Paylaşılan kayıt",
++  "ui.header.uploadSave": "Kayıt yükle",
++  "ui.field.chapter": "Bölüm",
++  "ui.download.downloadAction": "İndir",
++  "ui.download.historyTitle": "Gölge kristalleri",
++  "ui.download.historyShared": "Dosya seçme ekranında gösterilir. Aynı bölüm ve slottaki normal ve tamamlanmış kayıtlar tek bir girdiyi paylaşır.",
++  "ui.download.historyNone": "Kayıtlı sonuç yok",
++  "ui.download.historyAutomatic": "Otomatik",
++  "ui.download.historyManual": "Elle",
++  "ui.download.historyUnknown": "Bilinmeyen değer",
++  "ui.download.historyDefeatedByFighting": "Savaşarak yenildi",
++  "ui.download.historySpared": "Bağışlandı",
++  "ui.download.historyWon": "Kazanıldı",
++  "ui.download.historyLost": "Kaybedildi",
++  "ui.download.historyDefeated": "Yenildi",
++  "ui.download.historyCompletedMigrated": "Tamamlandı (taşındı)",
++  "ui.download.historyBoth": "Kayıtlı iki sonuç da",
++  "ui.download.baseDrIni": "Temel dr.ini",
++  "ui.download.baseDrIniHintNone": "İsteğe bağlı. Boş bırakırsan bilgiler otomatik oluşturulur.",
++  "ui.download.baseDrIniHintImported": "İçe aktarılan bir kaydın dr.ini dosyası kullanılıyor. Değiştirmek için alana tıkla.",
++  "ui.download.baseDrIniHintOverride": "İçe aktarılan dr.ini yerine bu dosya kullanılıyor.",
++  "ui.download.baseContainer": "Temel kapsayıcı",
++  "ui.download.baseContainerHintNone": "İsteğe bağlı. Boş bırakırsan kapsayıcıdaki diğer girdiler eklenmez.",
++  "ui.download.baseContainerHintImported": "İçe aktarılan bir kaydın bilgileri kullanılıyor. Değiştirmek için alana tıkla.",
++  "ui.download.baseContainerHintOverride": "İçe aktarılan bilgiler yerine bu kapsayıcı kullanılıyor.",
++  "ui.download.changesSinceBaseline": "Son yükleme ya da indirmeden beri yapılan değişiklikler",
++  "ui.download.clearBase": "Temeli temizle",
++  "ui.download.chooseFile": "Dosya seç",
++  "ui.download.chooseContainer": "Kapsayıcı seç",
++  "ui.download.downloadMultipleSaves": "Birden fazla kayıt indir",
++  "ui.download.downloadSave": "İndir",
++  "ui.download.downloadSaveFile": "Kayıt dosyasını indir",
++  "ui.download.exportAs": "Dışa aktarma biçimi",
++  "ui.download.exportFailed": "Dışa aktarma oluşturulamadı: {message}",
++  "ui.download.exportSaveSet": "Kayıt Setini Dışa Aktar",
++  "ui.download.experimental": "Deneysel",
++  "ui.download.multipleSaves": "Birden fazla kayıt",
++  "ui.download.singleSave": "Tek kayıt",
++  "ui.download.multipleSavesExperimentalNotice": "Birden fazla kaydı dışa aktarma deneysel bir özelliktir.",
++  "ui.download.resetSettings": "Ayarları sıfırla",
++  "ui.download.inGameSlot": "Oyun içi slot",
++  "ui.download.pcSaveFile": "PC kayıt dosyası",
++  "ui.download.savePlaceholder": "Kayıt",
++  "ui.download.saveSlots": "Kayıt slotları",
++  "ui.download.savesAs": "Kaydedileceği yer",
++  "ui.download.fileName": "İndirilecek dosyanın adı",
++  "ui.download.selectExportType": "Dışa aktarma türünü seç",
++  "ui.download.selectNamedSave": "{name} seç",
++  "ui.download.consoleContainer": "Konsol kapsayıcısı",
++  "ui.download.noSaveLoadedCurrently": "Şu anda yüklü bir kayıt yok",
++  "ui.download.noStoredSaves": "Saklanan kayıt yok.",
++  "ui.download.loadSavesFailed": "Saklanan kayıtlar yüklenemedi.",
++  "ui.download.duplicateTargets": "Çakışma: birden fazla kayıt {targets} hedefini kullanıyor. Her slotta yalnızca bir kayıt olabilir.",
++  "ui.download.name": "Ad",
++  "ui.download.target": "Hedef",
++  "ui.download.source": "Kaynak",
++  "ui.upload.chapter": "Bölüm",
++  "ui.upload.chooseFilesArchives": "Dosya ya da arşiv seç",
++  "ui.upload.chooseFolder": "Klasör seç",
++  "ui.upload.chooseInputInstead": "ya da neyi içe aktaracağını seç",
++  "ui.upload.clearSelection": "Seçimi temizle",
++  "ui.upload.confirmChapter": "Bölümü Onayla",
++  "ui.upload.containedSave": "İçerdiği kayıt",
++  "ui.upload.correctChapterQuestion": "Bölüm doğru mu?",
++  "ui.upload.discoveredSaves": "{count} olası kayıt bulundu. Neyin içe aktarılacağını gözden geçir.",
++  "ui.upload.discoveringSaves": "Kayıtlar aranıyor…",
++  "ui.upload.dragDropFilesFolders": "Kayıtları, klasörleri ya da ZIP arşivlerini buraya sürükleyip bırak",
++  "ui.upload.drIniRegenerated": "dr.ini içe aktarıldı ve birden fazla kayıt dışa aktarılırken temel olarak kullanılacak.",
++  "ui.upload.folderDropUnsupported": "Bu tarayıcı bırakılan klasörü okuyamadı. Bunun yerine Klasör seç'i kullan ya da bir ZIP arşivi yükle.",
++  "ui.upload.importedSaves": "{count} kayıt içe aktarıldı.",
++  "ui.upload.importingSaves": "Kayıtlar içe aktarılıyor…",
++  "ui.upload.importSelectedSaves": "{count} kaydı içe aktar",
++  "ui.upload.noSupportedSaves": "Desteklenen bir DELTARUNE kaydı bulunamadı.",
++  "ui.upload.readingSaves": "Kayıtlar Okunuyor",
++  "ui.upload.readInputFailed": "Seçilen dosyalar okunamadı.",
++  "ui.upload.reviewSaves": "Kayıtları Gözden Geçir",
++  "ui.upload.saveSettings": "Kayıt Ayarları",
++  "ui.upload.selectAllValid": "Geçerli olanların hepsini seç",
++  "ui.upload.selectCandidate": "{name} seç",
++  "ui.upload.selectChapter": "Bölüm seç",
++  "ui.upload.selectSave": "Kayıt seç",
++  "ui.upload.tooManyFolderFiles": "Seçilen klasörde {count} taneden fazla dosya ya da klasör var. Daha küçük bir klasör seç ya da sadece içe aktarmak istediğin kayıtları ZIP'le.",
++  "ui.upload.uploadFailed": "Yükleme Başarısız",
++  "ui.upload.uploadSave": "Kayıt Yükle",
++  "ui.upload.uploadSaves": "Kayıtları Yükle",
++  "ui.upload.unsupportedChapterOrFormat": "Desteklenmeyen bir bölüm ya da kayıt biçimi algılandı. Lütfen DELTARUNE Bölüm 1-5 PC, Mac, Linux kaydı ya da önceden dışa aktarılmış bir kayıt kapsayıcısı yükle.",
++  "ui.upload.chapterCannotChangeAfterUpload": "Bu, kayıt yüklendikten sonra değiştirilemez.",
++  "ui.common.back": "Geri",
++  "ui.common.next": "İleri",
++  "ui.common.tryAgain": "Tekrar dene",
++  "ui.common.cancel": "İptal",
++  "ui.common.close": "Kapat",
++  "ui.common.delete": "Sil",
++  "ui.common.gotIt": "Anladım",
++  "ui.common.noSaves": "Kayıt yok...",
++  "ui.common.help": "Yardım",
++  "ui.common.clickToShowDescription": "Açıklamayı görmek için dokun",
++  "ui.common.loading": "Yükleniyor...",
++  "ui.common.numberInput": "Sayı girişi",
++  "ui.common.range": "Aralık:",
++  "ui.common.uploadFile": "Dosya yükle",
++  "ui.common.dropFileHere": "Dosyanı buraya bırak!",
++  "ui.common.dragDropFileHere": "Bir dosyayı buraya sürükleyip bırak",
++  "ui.common.clickToSelectFile": "ya da dosya seçmek için dokun",
++  "ui.common.editorLoading": "Düzenleyici yükleniyor...",
++  "ui.common.loadingHeadline": "MIKE, PANOYU getir!",
++  "ui.common.increase": "Artır",
++  "ui.common.increaseValue": "Değeri artır",
++  "ui.common.decrease": "Azalt",
++  "ui.common.decreaseValue": "Değeri azalt",
++  "ui.upload.confirmUpload": "Yüklemeyi onayla",
++  "ui.home.chapter": "Bölüm",
++  "ui.home.createdAt": "Oluşturulma: {date}",
++  "ui.home.deleteSave": "Kaydı Sil",
++  "ui.home.deleteSaveConfirm": "Bu kaydı düzenleyiciden silmek istediğine emin misin?",
++  "ui.home.general": "Genel",
++  "ui.home.meta": "Bilgiler",
++  "ui.home.modifiedAt": "Değiştirilme: {date}",
++  "ui.home.noSaveLoaded": "Yüklü kayıt yok",
++  "ui.home.saveDeleted": "Kayıt silindi.",
++  "ui.home.allowManualPlotEntry": "Hikâye noktasını elle girmeye izin ver",
++  "ui.home.showDogcheckedRooms": "Dogcheck'li odaları göster",
++  "ui.home.showRoomsWithoutSavePoint": "Kayıt noktası olmayan odaları göster",
++  "ui.home.source": "Kaynak:",
++  "ui.home.sideB": "SIDE B",
++  "ui.home.saveFingerprint": "Benzersiz parmak izi",
++  "ui.home.unreversible": "Bu işlem geri alınamaz!",
++  "ui.home.welcomeTitle": "Hoş Geldin",
++  "ui.home.welcomeDescription": "Tenna Editor, DELTARUNE kayıt dosyalarını düzenlemek için güçlü bir araçtır.",
++  "ui.home.welcomeGettingStarted": "Başlamak için aşağıdaki alana ya da sağ üst köşedeki yükleme butonuna dokun.",
++  "ui.home.backupReminder": "Kayıtlarını düzenlemeden önce her zaman yedeklemeyi unutma!",
++  "ui.home.uploadSaveCta": "Kayıt yüklemek için buraya dokun",
++  "ui.home.uploadSaveCtaSubtext": "ya da sağ üst köşedeki yükleme butonuna dokun",
++  "ui.template.title": "Sıfırdan başla",
++  "ui.template.description": "Elinde kayıt dosyası yok mu? Bir bölüm için yeni bir kayıt oluştur. Oyunda Tamamlanmış Kayıt olmadan başlamakla aynıdır: eşya yok, Karanlık Dolar yok, ekipman varsayılan. Ama hemen düzenleyebilirsin.",
++  "ui.template.defaultName": "BL{chapter} Yeni Oyun",
++  "ui.template.created": "Yeni oyun kaydı oluşturuldu.",
++  "ui.template.uploadLabel": "ya da sıfırdan başla",
++  "ui.home.whereToFindSaves": "Kayıtlar nerede?",
++  "ui.home.saveLocationsIntro": "DELTARUNE kayıt dosyaların genellikle şu klasörlerde bulunur:",
++  "ui.home.deltaportNote": "Eğer",
++  "ui.home.deltaportUnofficial": "resmi olmayan yerel bir Linux portu",
++  "ui.home.deltaportNoteSuffix": "kullanıyorsan kayıtların şurada:",
++  "ui.home.compatibility": "Uyumluluk",
++  "ui.home.compatibilityDescription": "Tenna Editor, PC platformlarındaki DELTARUNE Bölüm 1-5 kayıt dosyalarıyla ve önceden dışa aktarılmış konsol kayıt kapsayıcılarıyla uyumludur. Bölüm 5 desteği askerler, odalar, eşyalar, silahlar ve zırhlar için düzenleyici verilerini içerir. Bölüm 5'e özel bayraklar ve hikâye noktaları henüz eşlenmedi.",
++  "ui.home.consoleCompatibilityDescription": "Konsol kayıt kapsayıcıları (Nintendo Switch, PS4, PS5) deneyseldir ve önceden dışa aktarılmış bir {fileName} gerektirir. Tenna Editor kayıtları cihazdan çıkaramaz ya da cihaza geri yükleyemez.",
++  "ui.home.platformPcWindows": "PC (Windows)",
++  "ui.home.platformMac": "Mac",
++  "ui.home.platformLinuxProton": "Linux (Steam Proton ile)",
++  "ui.lightWorld.items": "Eşyalar",
++  "ui.lightWorld.itemsDescription": "Bu envanter yalnızca Aydınlık Dünya'da geçerlidir.",
++  "ui.lightWorld.phoneContacts": "Telefon Rehberi",
++  "ui.party.allowNonStandardParty": "Standart dışı takım dizilimlerine izin ver",
++  "ui.party.allowNonStandardPartyDescription": "Bunu açarsan her karakteri her slota koyabilirsin.",
++  "ui.party.allowNonStandardPartyCrashWarning": "Oyun genelde buna göre yapılmadığı için bu çoğu zaman bolca çökmeye yol açar.",
++  "ui.party.member": "ÜYE",
++  "ui.party.level": "SV{level}",
++  "ui.party.slot": "Slot {slot}",
++  "ui.party.unknownCharacterDescription": "Bu bilinmeyen bir karakter",
++  "ui.recruits.cafe": "Kafe",
++  "ui.recruits.cafeSeating": "Kafe oturma düzeni",
++  "ui.recruits.cafeSeatingDescription": "Kale Kasabası'ndaki Kafe'de her masada hangi askerin oturacağını seç.",
++  "ui.recruits.showNonRecruitableEnemies": "Asker yapılamayan düşmanları göster",
++  "ui.recruits.showNonRecruitableEnemiesDescription1": "Bölüm 1 ve 2'deki tüm düşmanların kendi askerlik bayrakları var.",
++  "ui.recruits.showNonRecruitableEnemiesDescription2": "Bunlar hiçbir şeyi etkilemez ama yine de vardır.",
++  "ui.recruits.showNonRecruitableEnemiesDescription3": "Bu seçenek onları asker yapılmış olarak işaretlemene izin verir.",
++  "ui.story.searchFields": "Alanlarda ara",
++  "ui.story.searchPlaceholder": "Hikâye alanlarında ara...",
++  "ui.story.vessel": "Kap",
++  "ui.story.thrashMachine": "Thrash Machine",
++  "ui.story.thrashFit": "Thrash Fit",
++  "ui.field.armorI": "Zırh I",
++  "ui.field.armorII": "Zırh II",
++  "ui.field.armor": "Zırh",
++  "ui.field.completionSave": "Tamamlanmış kayıt",
++  "ui.field.sideB": "Side B kaydı",
++  "ui.field.currentRoom": "Şu Anki Oda",
++  "ui.field.inDarkWorld": "Şu an Karanlık Dünya'da",
++  "ui.field.inGameSlot": "Oyun içi slot",
++  "ui.field.lightWorldMoney": "Aydınlık Dünya Parası",
++  "ui.field.money": "Para (K$)",
++  "ui.field.name": "Ad",
++  "ui.field.playerName": "Oyuncu Adı",
++  "ui.field.playtime": "Oynama Süresi",
++  "ui.field.plotPoint": "Hikâye Noktası",
++  "ui.field.recruited": "Asker yapıldı",
++  "ui.field.recruitCount": "Asker sayısı",
++  "ui.field.saveName": "Kayıt adı",
++  "ui.field.selectArmor": "Bir zırh seç...",
++  "ui.field.selectConsumable": "Bir tüketilebilir seç...",
++  "ui.field.selectItem": "Bir eşya seç...",
++  "ui.field.selectKeyItem": "Bir önemli eşya seç...",
++  "ui.field.selectMoney": "Para miktarı gir...",
++  "ui.field.selectPlayerName": "Oyuncu adı gir...",
++  "ui.field.selectPlotPoint": "Bir hikâye noktası seç...",
++  "ui.field.selectRoom": "Bir oda seç...",
++  "ui.field.selectSlot": "Slot seç",
++  "ui.field.completeSlot": "Tamamlanmış {slot}",
++  "ui.field.selectSpell": "Bir büyü seç...",
++  "ui.field.selectStorageItem": "Bir depo eşyası seç...",
++  "ui.field.selectWeapon": "Bir silah seç...",
++  "ui.field.selectVesselName": "Kap adı gir...",
++  "ui.field.slot": "Slot",
++  "ui.field.spell": "Büyü",
++  "ui.field.status": "Durum",
++  "ui.field.weapon": "Silah",
++  "ui.stats.attack": "Saldırı",
++  "ui.stats.defence": "Savunma",
++  "ui.stats.magic": "Büyü",
++  "ui.stats.experience": "Deneyim",
++  "ui.stats.currentHp": "Şu Anki CAN",
++  "ui.stats.maxHp": "En Yüksek CAN",
++  "ui.stats.level": "Seviye",
++  "ui.stats.enterValue": "Değer gir...",
++  "ui.flags.advancedWarning": "Bu özellik yalnızca belirli bayraklar üzerinde daha fazla kontrol isteyen ileri düzey kullanıcılar içindir.",
++  "ui.flags.alreadyCoveredWarning": "Bayrakların bazıları düzenleyicinin başka bölümlerinde zaten düzenlenebiliyor.",
++  "ui.flags.corruptionWarning": "Bayrakları yanlış değiştirmek kayıt dosyanı bozabilir.",
++  "ui.flags.descriptionColumn": "Açıklama",
++  "ui.flags.enterValue": "Değer gir...",
++  "ui.flags.flagColumn": "Bayrak",
++  "ui.flags.flagsPerPage": "Sayfa başına bayrak",
++  "ui.flags.flagsTotal": "Toplam {count} bayrak",
++  "ui.flags.idColumn": "Kimlik",
++  "ui.flags.invalidNumber": "Geçersiz sayı.",
++  "ui.flags.knownValues": "Bilinen değerler:",
++  "ui.flags.manualEdit": "Elle düzenle",
++  "ui.flags.namesWorkInProgress": "NOT: Bayrak adları üzerinde hâlâ çalışılıyor ve gelecek güncellemelerde değişebilir.",
++  "ui.flags.noFlagsFound": "Bayrak bulunamadı.",
++  "ui.flags.paginationFirst": "İlk sayfa",
++  "ui.flags.paginationLast": "Son sayfa",
++  "ui.flags.paginationNext": "Sonraki sayfa",
++  "ui.flags.paginationPrevious": "Önceki sayfa",
++  "ui.flags.searchPlaceholder": "Bayraklarda ara...",
++  "ui.flags.valueColumn": "Değer",
++  "ui.flags.apply": "Uygula",
++  "ui.flags.applied": "Uygulandı",
++  "ui.flags.bitfield": "Bit alanı",
++  "ui.flags.bitfieldIndex": "Bit alanı sırası",
++  "ui.flags.enterFlagId": "İncelemek için bir bayrak kimliği gir.",
++  "ui.flags.fieldIndex": "Alan sırası",
++  "ui.flags.flagId": "Bayrak kimliği",
++  "ui.flags.manualFlagId": "Elle bayrak kimliği",
++  "ui.flags.manualFlagValue": "Elle bayrak değeri",
++  "ui.flags.pendingChange": "Bekleyen değişiklik",
++  "ui.flags.thisFlagHasKnownBitfields": "Bu bayrağın bilinen bit alanları var.",
++  "ui.flags.unlistedFlag": "Bu bayrak listede yok.",
++  "ui.flags.useBitfieldValue": "Bit alanı değerini kullan",
++  "ui.flags.width": "Genişlik",
++  "ui.inventory.storage": "Depo",
++  "ui.party.allowNonCharacterEquipment": "{name} dışındaki karakterlerin silah, zırh ve büyülerine izin ver",
++  "ui.party.preserveCustomStats": "Ekipman değişince özel istatistikleri koru",
++  "ui.party.preserveCustomStatsDescription": "Açıkken silah ya da zırh değiştirmek SAL, SAV ve BÜY değerlerini yeni ekipmana göre yeniden hesaplamaz, olduğu gibi bırakır.",
++  "ui.party.resetStats": "İstatistikleri sıfırla",
++  "ui.party.resetStatsDescription": "İstatistikleri sıfırlamak, SAL, SAV ve BÜY değerlerini bu bölüme ve şu an kuşanılan eşyalara göre normal haline döndürür.",
++  "ui.party.spells": "Büyüler",
++  "ui.party.unobtainableSpellsWarning": "Büyülerin bazıları oyunda elde edilemez. Genelde yarım kalmış ya da bozukturlar ve sorunlara yol açabilirler.",
++  "ui.recruits.lost": "Kaybedildi",
++  "ui.recruits.notRecruited": "Asker yapılmadı",
++  "ui.recruits.recruited": "Asker yapıldı",
++  "ui.recruits.unused": "Kullanılmayan",
++  "ui.backup.noSavesToExport": "Dışa aktarılacak kayıt yok",
++  "ui.backup.exportedSaves": "{count} kayıt dışa aktarıldı",
++  "ui.backup.invalidBackupNotJson": "Geçersiz yedek dosyası: geçerli bir JSON değil",
++  "ui.backup.invalidBackupNoSaves": "Geçersiz yedek dosyası: kayıt bulunamadı",
++  "ui.save.switchedTo": "\"{name}\" kaydına geçildi",
++  "ui.save.switchError": "Yeni kayda geçerken bir hata oluştu",
++  "ui.storage.loadFailed": "Kayıt verisi yüklenemedi",
++  "ui.storage.saveFailed": "Veriler kaydedilemedi",
++  "ui.storage.removeFailed": "Kayıt verisi silinemedi",
++  "ui.storage.loadAllFailed": "Kayıtlar yüklenemedi",
++  "ui.storage.migrateFailed": "Kayıt verisi taşınamadı",
++  "ui.sw.updating": "Düzenleyici güncelleniyor...",
++  "ui.sw.updated": "Düzenleyici {version} sürümüne güncellendi",
++  "ui.sw.checkChangelog": "Değişiklikler için Hakkında sayfasına bak",
++  "ui.sw.registrationFailed": "Service worker kaydedilemedi",
++  "ui.flags.manualIntro": "Kimliğiyle bir bayrağı seç ve doğrudan bir değer ya da bit alanı değeri yaz.",
++  "ui.flags.directValue": "Doğrudan değer",
++  "ui.flags.bitfieldValueTab": "Bit alanı değeri",
++  "ui.flags.flagIdRange": "Bayrak kimliği 0 ile {max} arasında olmalı.",
++  "ui.flags.valueMustBeFinite": "Değer sonlu bir sayı olmalı.",
++  "ui.flags.fieldIndexMustBeNonNegative": "Alan sırası negatif olmayan bir tam sayı olmalı.",
++  "ui.flags.widthMustBePositive": "Genişlik pozitif bir tam sayı olmalı.",
++  "ui.flags.valueMustBeNonNegative": "Değer negatif olmayan bir tam sayı olmalı.",
++  "ui.flags.valueRange": "Değer 0 ile {max} arasında olmalı.",
++  "ui.about.legalInfo": "Yasal Bilgiler",
++  "ui.about.fanProject": "Bu, hayranlar tarafından yapılmış bir projedir.",
++  "ui.about.notAffiliated": "Bu projenin Toby Fox ya da ilgili herhangi bir kuruluşla bağlantısı yoktur; onlar tarafından onaylanmamış ya da desteklenmemiştir.",
++  "ui.about.deltaruneTrademark": "DELTARUNE™, Royal Sciences, LLC'nin tescilli ticari markasıdır",
++  "ui.about.assetsNotice": "Bu projede kullanılan DELTARUNE™ varlıklarının telif hakkı Toby Fox'a aittir ve ticari olmayan, dönüştürücü amaçlarla adil kullanım kapsamında yer almaktadır. Herhangi bir onay ima edilmez.",
++  "ui.about.privacy": "Gizlilik",
++  "ui.about.privacyLocal": "Hakkında hiçbir şey toplamıyor ya da saklamıyoruz. Tüm veriler cihazında işlenir ve hiçbir yere gönderilmez.",
++  "ui.about.cloudflarePrivacy": "Tenna Editor, kişisel verilerinin bir kısmını toplayabilecek olan Cloudflare üzerinde barındırılıyor.",
++  "ui.about.cloudflarePrivacyLink": "Cloudflare'in gizlilik politikasını ve GDPR/HIPAA uyumluluk bilgilerini okumak için buraya dokun.",
++  "ui.about.sourceCode": "Kaynak Kodu",
++  "ui.about.sourceCodeDescription": "Tenna Editor'ün kaynak kodu {host} üzerinde bulunuyor",
++  "ui.about.contributors": "Katkıda Bulunanlar",
++  "ui.about.buildInfo": "Derleme Bilgisi",
++  "ui.about.buildId": "Kimlik: {value}",
++  "ui.about.buildVersion": "Sürüm: {value}",
++  "ui.about.buildEnvironment": "Ortam: {value}",
++  "ui.about.buildBranch": "Dal: {value}",
++  "ui.about.buildTimestamp": "Zaman: {value}",
++  "ui.about.license": "Lisans",
++  "ui.about.specialThanks": "Özel Teşekkürler",
++  "ui.about.specialThanksToby": "Toby Fox ve DELTARUNE'un arkasındaki tüm ekip - oyunu yarattıkları için.",
++  "ui.about.specialThanksSpamton": "Spamton Editor - doğrudan ilham kaynağı olduğu için.",
++  "ui.about.specialThanksSpamtonSuffix": " - doğrudan ilham kaynağı olduğu için.",
++  "ui.about.specialThanksFlowey": "Flowey's Time Machine - bir diğer ilham kaynağı olduğu için.",
++  "ui.about.specialThanksFloweySuffix": " - bir diğer ilham kaynağı olduğu için.",
++  "ui.about.specialThanksJacky": "Jacky720'nin \"Flowey's Time Machine\" çatalı - Tenna Editor'ün veri eşlemesinin büyük kısmına yardımcı olan kayıt verisi araştırmaları ve kaynakları için.",
++  "ui.about.specialThanksJackySuffix": " - Tenna Editor'ün veri eşlemesinin büyük kısmına yardımcı olan kayıt verisi araştırmaları ve kaynakları için.",
++  "ui.about.specialThanksWiki": "DELTARUNE Wiki - projenin yapımını büyük ölçüde hızlandıran pek çok faydalı bilgi için.",
++  "ui.about.specialThanksWikiSuffix": " - projenin yapımını büyük ölçüde hızlandıran pek çok faydalı bilgi için.",
++  "ui.about.specialThanksUmt": "Undertale Mod Tool - işlerin nasıl yürüdüğünü anlamak için oyunun kodunu ve varlıklarını incelememi sağladığı için.",
++  "ui.about.specialThanksUmtSuffix": " - işlerin nasıl yürüdüğünü anlamak için oyunun kodunu ve varlıklarını incelememi sağladığı için.",
++  "ui.about.pixelOperatorLicensePrefix": "Pixel Operator, Jayvee Enaguas (HarvettFox96) - Lisans:",
++  "ui.about.sourcePrefix": "Kaynak:",
++  "ui.about.pixelarticonsAttribution": "Pixelarticons, Gerrit Halfmann — Lisans: {license}. Web sitesi: {website}",
++  "ui.about.pixelarticonsLicensePrefix": "Pixelarticons, Gerrit Halfmann — Lisans:",
++  "ui.about.websitePrefix": "Web sitesi:",
++  "ui.about.fonts": "Fontlar",
++  "ui.about.icons": "Simgeler",
++  "ui.about.dependencies": "Bağımlılıklar",
++  "ui.about.licenseLabel": "Lisans: {license}",
++  "ui.about.sourceLabel": "Kaynak: {source}",
++  "ui.about.websiteLabel": "Web sitesi: {website}",
++  "ui.placeholder.loadingHeadline": "MIKE, PANOYU getir!",
++  "ui.placeholder.underConstruction": "Bu sekme yapım aşamasında",
++  "ui.saveSource.importedConsole": "Önceden dışa aktarılmış bir kayıt kapsayıcısından içe aktarıldı",
++  "ui.saveSource.importedPc": "Bir PC kayıt dosyasından içe aktarıldı",
++  "ui.saveSource.console": "KONSOL",
++  "ui.saveSource.pc": "PC",
++  "ui.recruits.showNonRecruitedInCafe": "Asker yapılmayanları kafe seçicisinde göster",
++  "ui.recruits.showNonRecruitedInCafeDescription": "Kapalıyken kafe masası seçicileri yalnızca tamamen asker yaptıklarını listeler. Asker yapılmayanları da seçebilmek için bunu aç. Asker yapılamayan düşmanlar için yine de \"Asker yapılamayan düşmanları göster\" açık olmalı.",
++  "ui.stats.hp": "CAN",
++  "ui.about.officialInstance": "Resmi Tenna Editor şu adreste:",
++  "ui.about.officialInstanceNote": "Başka yerlerde barındırılan kopyalar resmi değildir ve eski olabilir.",
++  "ui.tooltip.noDescription": "(Açıklama yok.)",
++  "ui.tooltip.tpCost": "TP Bedeli",
++  "ui.common.unused": "Kullanılmayan",
++  "ui.common.unusedExplained": "Oyun dosyalarında var ama hiçbir şekilde elde edilemiyor",
++  "ui.tooltip.heals": "İyileştirir",
++  "ui.tooltip.darkWorld": "Karanlık Dünya",
++  "ui.tooltip.cannotEquip": "kuşanamaz",
++  "ui.tooltip.noAbility": "(Yetenek yok.)",
++  "ui.upload.invalidConsoleContainer": "Geçersiz konsol kapsayıcı dosyası",
++  "ui.download.selectAtLeastOneSave": "Dışa aktarmak için en az bir kayıt seç.",
++  "ui.download.resolveConflicts": "İndirmeden önce çakışan slotları düzelt.",
++  "ui.tooltip.overworld": "Dünyada",
++  "ui.tooltip.inBattle": "Savaşta",
++  "ui.tooltip.healsTeam": "Takımı iyileştirir",
++  "ui.tooltip.revivesTeam": "Takımı diriltir",
++  "ui.tooltip.revives": "Diriltir",
++  "ui.tooltip.tpGain": "TP"
++}
+diff --git a/src/main.tsx b/src/main.tsx
+index be8d4f1..d5ffa36 100644
+--- a/src/main.tsx
++++ b/src/main.tsx
+@@ -5,12 +5,26 @@ import { App } from './App';
+ import { setupPWA } from './sw';
+ import { uiHydration, useUi } from '@store';
+ import { loadLocale } from '@i18n';
++import {
++  applyCorbaTheme,
++  corbaBridge,
++  isEmbedded,
++  loadCorbaSave,
++} from './corba';
+ 
+-setupPWA();
++if (isEmbedded) applyCorbaTheme();
++else setupPWA();
+ await uiHydration;
+ await loadLocale(useUi.getState().ui.locale);
+-createRoot(document.getElementById('root')!).render(
+-  <StrictMode>
+-    <App />
+-  </StrictMode>,
+-);
++try {
++  if (isEmbedded) await loadCorbaSave();
++  createRoot(document.getElementById('root')!).render(
++    <StrictMode>
++      <App />
++    </StrictMode>,
++  );
++  corbaBridge?.onReady();
++} catch (error) {
++  if (!corbaBridge) throw error;
++  corbaBridge.onError(error instanceof Error ? error.message : String(error));
++}
+diff --git a/src/pages/Settings/Root.tsx b/src/pages/Settings/Root.tsx
+index c76a94c..e940638 100644
+--- a/src/pages/Settings/Root.tsx
++++ b/src/pages/Settings/Root.tsx
+@@ -17,6 +17,7 @@ import { useEffect, useRef, useState } from 'react';
+ import FlagKr from '@assets/flags/flag-kr.png';
+ import FlagUs from '@assets/flags/flag-us.png';
+ import FlagIt from '@assets/flags/flag-it.png';
++import FlagTr from '@assets/flags/flag-tr.svg';
+ import {
+   SUPPORTED_LOCALES,
+   getLocaleTranslationStats,
+@@ -44,6 +45,7 @@ const FLAG_ASSETS = {
+   us: FlagUs,
+   kr: FlagKr,
+   it: FlagIt,
++  tr: FlagTr,
+ };
+ 
+ function LocaleFlag({ country }: { country: keyof typeof FLAG_ASSETS }) {
+diff --git a/src/store/ui.ts b/src/store/ui.ts
+index 88aba35..5dc99d0 100644
+--- a/src/store/ui.ts
++++ b/src/store/ui.ts
+@@ -6,9 +6,9 @@ import { createDebouncedJSONStorage } from 'zustand-debounce';
+ import type { DataPack } from '@types';
+ import { useDataPacks } from './data-packs';
+ 
+-export const UI_VERSION = 12;
++export const UI_VERSION = 13;
+ 
+-export type UiLocale = 'en' | 'ko' | 'it';
++export type UiLocale = 'en' | 'ko' | 'it' | 'tr';
+ 
+ export interface Ui {
+   locale: UiLocale;
+@@ -58,7 +58,7 @@ interface UiState {
+ 
+ function createDefaultUi(): Ui {
+   return {
+-    locale: 'en',
++    locale: 'tr',
+     devmode: false,
+     uploadedSaves: 1,
+     sidebar: {
+@@ -273,6 +273,12 @@ export const useUi = create<UiState>()(
+           }
+         }
+ 
++        // Turkish became the default language
++        if (version < 13) {
++          const current = nextState as { ui?: Partial<Ui> };
++          if (current.ui) current.ui.locale = 'tr';
++        }
++
+         return nextState;
+       },
+     },

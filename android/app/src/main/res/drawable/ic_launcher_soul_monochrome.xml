@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Themed (Material You) icon: the heart's silhouette in one color -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#FF000000" android:pathData="M33,31.25h14v3.5h-14zM61,31.25h14v3.5h-14zM29.5,34.75h21v3.5h-21zM57.5,34.75h21v3.5h-21zM26,38.25h56v3.5h-56zM26,41.75h56v3.5h-56zM26,45.25h56v3.5h-56zM26,48.75h56v3.5h-56zM29.5,52.25h49v3.5h-49zM33,55.75h42v3.5h-42zM36.5,59.25h35v3.5h-35zM40,62.75h28v3.5h-28zM43.5,66.25h21v3.5h-21zM47,69.75h14v3.5h-14zM50.5,73.25h7v3.5h-7z" />
+</vector>

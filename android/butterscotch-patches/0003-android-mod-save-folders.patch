@@ -1,0 +1,65 @@
+--- a/src/android/main.c	2026-11-28 14:29:17.129859705 +0300
++++ b/src/android/main.c	2026-11-28 14:29:17.130281311 +0300
+@@ -26,6 +26,9 @@
+ // Global attributes that we need to store to persist between game_change calls.
+ static char* gCurrentDataWinPath = nullptr;
+ static char* gSavesPath = nullptr;
++// Saves folder the host gave to startRunner. Games started through game_change from "mods/<name>" get their own
++// "<this>/mods/<name>" folder instead, so a mod never shares save files with the game that launched it.
++static char* gBaseSavesPath = nullptr;
+ static YoYoOperatingSystem gReportedOs = OS_WINDOWS;
+ // Host-owned offscreen FBO that the composited frame is presented into for post-processing; 0 == straight to the window
+ static GLuint gHostFramebuffer = 0;
+@@ -479,6 +482,8 @@
+     char** gameArgs = nullptr;
+     arrput(gameArgs, safeStrdup("butterscotch")); // Synthetic argv[0]
+ 
++    free(gBaseSavesPath);
++    gBaseSavesPath = safeStrdup(savesPath);
+     bool ok = startRunnerFromPath(dataWinPath, savesPath, gameArgs, jOsType);
+     gWidescreenHackAspectRatio = 0.0f; // Reset the widescreen hack aspect ratio
+     gFreeCamPanX = 0.0f; // Reset the free camera back to identity
+@@ -728,8 +733,33 @@
+         arrput(gameArgs, safeStrdup(newArguments[i]));
+     }
+ 
++    // Mods ("/mods/<name>") save into their own subfolder of the base saves folder, everything else (Deltarune's
++    // chapters) keeps using the base folder like on desktop
++    char* savesPath = nullptr;
++    const char* relativeDir = workingDirectory;
++    while (*relativeDir == '/' || *relativeDir == '\\') relativeDir++;
++    const char* base = gBaseSavesPath != nullptr ? gBaseSavesPath : gSavesPath;
++    if (strncmp(relativeDir, "mods/", 5) == 0 && relativeDir[5] != '\0' && strstr(relativeDir, "..") == nullptr) {
++        size_t modsLen = strlen(base) + strlen("/mods") + 1;
++        char* modsDir = safeMalloc(modsLen);
++        snprintf(modsDir, modsLen, "%s/mods", base);
++        if (mkdir(modsDir, 0777) != 0 && errno != EEXIST) {
++            logWarn("Could not create mods saves dir %s: %s", modsDir, strerror(errno));
++        }
++        free(modsDir);
++        size_t len = strlen(base) + 1 + strlen(relativeDir) + 1;
++        savesPath = safeMalloc(len);
++        snprintf(savesPath, len, "%s/%s", base, relativeDir);
++        // Drop a trailing slash so the overlay file system joins paths cleanly
++        size_t end = strlen(savesPath);
++        while (end > 0 && (savesPath[end - 1] == '/' || savesPath[end - 1] == '\\')) savesPath[--end] = '\0';
++    } else {
++        savesPath = safeStrdup(base);
++    }
++
+     teardownRunner();
+-    bool ok = startRunnerFromPath(newPath, gSavesPath, gameArgs, gReportedOs);
++    bool ok = startRunnerFromPath(newPath, savesPath, gameArgs, gReportedOs);
++    free(savesPath);
+ 
+     free(newPath);
+     repeat(arrlen(gameArgs), i) free(gameArgs[i]);
+@@ -884,6 +914,8 @@
+     gCurrentDataWinPath = nullptr;
+     free(gSavesPath);
+     gSavesPath = nullptr;
++    free(gBaseSavesPath);
++    gBaseSavesPath = nullptr;
+ }
+ 
+ JNIEXPORT void JNICALL JNI_FN(setActiveLogFile)(JNIEnv* env, MAYBE_UNUSED jclass cls, jstring jLogPath) {

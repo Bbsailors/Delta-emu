@@ -1,0 +1,167 @@
+diff --git a/src/android/main.c b/src/android/main.c
+index b5b2356..b9674e4 100644
+--- a/src/android/main.c
++++ b/src/android/main.c
+@@ -59,6 +59,47 @@ static jclass gNativeClass = nullptr;
+ static jmethodID gOnTitleChangedMethod = nullptr;
+ static jmethodID gOnGameSizeChangedMethod = nullptr;
+ 
++// Window size the game asked for with window_set_size (0x0 until it does). The host sizes the surface it hands
++// to stepAndDraw to this aspect ratio, so games that draw the application surface themselves relative to
++// window_get_width/height (Deltarune's border, Undertale widescreen mods) fill the screen instead of drawing a
++// wide picture into a 4:3 window.
++static int32_t gRequestedWindowW = 0;
++static int32_t gRequestedWindowH = 0;
++// Last size sent to Kotlin through onGameSizeChanged
++static int32_t gReportedGameW = 0;
++static int32_t gReportedGameH = 0;
++
++// Screen size from the host (setDisplaySize), landscape ordered. Games size their window from it, e.g. Deltarune
++// only switches to its 16:9 bordered window when the display is bigger than 1280x720.
++static int32_t gDisplayW = 0;
++static int32_t gDisplayH = 0;
++
++static bool androidGetDisplaySize(int32_t* outW, int32_t* outH) {
++    if (gDisplayW <= 0 || gDisplayH <= 0) return false;
++    if (outW != nullptr) *outW = gDisplayW;
++    if (outH != nullptr) *outH = gDisplayH;
++    return true;
++}
++
++static JNIEnv* getEnvNoAttach(void);
++
++static void androidSetWindowSize(int32_t width, int32_t height) {
++    gRequestedWindowW = width;
++    gRequestedWindowH = height;
++}
++
++static void reportGameSize(int32_t width, int32_t height) {
++    if (0 >= width || 0 >= height) return;
++    if (width == gReportedGameW && height == gReportedGameH) return;
++    gReportedGameW = width;
++    gReportedGameH = height;
++    logInfo("Game size is now %dx%d (window_set_size %dx%d)", width, height, gRequestedWindowW, gRequestedWindowH);
++    JNIEnv* env = getEnvNoAttach();
++    if (env != nullptr && gNativeClass != nullptr && gOnGameSizeChangedMethod != nullptr) {
++        (*env)->CallStaticVoidMethod(env, gNativeClass, gOnGameSizeChangedMethod, (jint) width, (jint) height);
++    }
++}
++
+ static JNIEnv* getEnvNoAttach(void) {
+     if (gJvm == nullptr) return nullptr;
+     JNIEnv* env = nullptr;
+@@ -141,7 +182,8 @@ JNIEXPORT void JNICALL JNI_FN(init)(MAYBE_UNUSED JNIEnv* env, MAYBE_UNUSED jclas
+ JNIEXPORT jint JNICALL JNI_FN(getTargetFrameHz)(MAYBE_UNUSED JNIEnv* env, MAYBE_UNUSED jclass cls) {
+     Runner* runner = gRunner;
+     if (runner == nullptr || runner->currentRoom == nullptr) return 0;
+-    return (jint) runner->currentRoom->speed;
++    // game_set_speed / room_speed apply to the whole game, not only the room they were called in (60 FPS mods)
++    return (jint) (Runner_getEffectiveGameSpeed(runner) + 0.5);
+ }
+ 
+ // Fills out[4] with the letterboxed game viewport (x, y, w, h) in window pixels, as computed by the last stepAndDraw.
+@@ -181,6 +223,12 @@ JNIEXPORT void JNICALL JNI_FN(gotoRoom)(MAYBE_UNUSED JNIEnv* env, MAYBE_UNUSED j
+     runner->pendingRoom = roomIndex;
+ }
+ 
++JNIEXPORT void JNICALL JNI_FN(setDisplaySize)(MAYBE_UNUSED JNIEnv* env, MAYBE_UNUSED jclass cls, jint width, jint height) {
++    // Desktop games expect a landscape monitor
++    gDisplayW = (int32_t) (width > height ? width : height);
++    gDisplayH = (int32_t) (width > height ? height : width);
++}
++
+ JNIEXPORT void JNICALL JNI_FN(setWidescreenHackAspectRatio)(MAYBE_UNUSED JNIEnv* env, MAYBE_UNUSED jclass cls, jfloat aspectRatio) {
+     gWidescreenHackAspectRatio = aspectRatio;
+ }
+@@ -367,6 +415,8 @@ static bool startRunnerFromPath(const char* dataWinPath, const char* savesPath,
+     runner->setWindowTitle = setWindowTitle;
+     runner->windowHasFocus = nullptr;
+     runner->getWindowSize = androidGetWindowSize;
++    runner->setWindowSize = androidSetWindowSize;
++    runner->getDisplaySize = androidGetDisplaySize;
+     if (gameArgs != nullptr) {
+         Runner_setGameArgs(runner, gameArgs, (int32_t) arrlen(gameArgs));
+     }
+@@ -375,10 +425,7 @@ static bool startRunnerFromPath(const char* dataWinPath, const char* savesPath,
+     if (initialTitle == nullptr || initialTitle[0] == '\0') initialTitle = dataWin->gen8.name;
+     setWindowTitle(initialTitle);
+ 
+-    JNIEnv* env = getEnvNoAttach();
+-    if (env != nullptr && gNativeClass != nullptr && gOnGameSizeChangedMethod != nullptr) {
+-        (*env)->CallStaticVoidMethod(env, gNativeClass, gOnGameSizeChangedMethod, (jint) dataWin->gen8.defaultWindowWidth, (jint) dataWin->gen8.defaultWindowHeight);
+-    }
++    reportGameSize((int32_t) dataWin->gen8.defaultWindowWidth, (int32_t) dataWin->gen8.defaultWindowHeight);
+ 
+     Runner_initFirstRoom(runner);
+ 
+@@ -423,6 +470,10 @@ JNIEXPORT jboolean JNICALL JNI_FN(startRunner)(JNIEnv* env, MAYBE_UNUSED jclass
+         return JNI_FALSE;
+     }
+     gHostFramebuffer = (GLuint) jHostFramebuffer;
++    // A new game starts from its own default window size. A game_change keeps the window like the desktop does:
++    // Deltarune's chapters don't size it again when started from the launcher.
++    gRequestedWindowW = 0;
++    gRequestedWindowH = 0;
+     const char* dataWinPath = (*env)->GetStringUTFChars(env, jDataWinPath, nullptr);
+     const char* savesPath   = (*env)->GetStringUTFChars(env, jSavesPath,   nullptr);
+     char** gameArgs = nullptr;
+@@ -787,6 +838,16 @@ JNIEXPORT jint JNICALL JNI_FN(stepAndDraw)(MAYBE_UNUSED JNIEnv* env, MAYBE_UNUSE
+     runner->renderer->vtable->endFrameEnd(runner->renderer);
+     Runner_drawGUI(runner, winW, winH, gameW, gameH);
+ 
++    // The size the host should give the game from the next frame on: the window it asked for, else its application
++    // surface (not when that is disabled, it then just mirrors the size we passed in), else the default window
++    if (gRequestedWindowW > 0 && gRequestedWindowH > 0) {
++        reportGameSize(gRequestedWindowW, gRequestedWindowH);
++    } else if (runner->usingAppSurface) {
++        reportGameSize(runner->applicationWidth, runner->applicationHeight);
++    } else {
++        reportGameSize((int32_t) gen8->defaultWindowWidth, (int32_t) gen8->defaultWindowHeight);
++    }
++
+     // Only present this frame when there isn't a room change queued, to match the original runner
+     bool shouldSwap = (runner->pendingRoom == -1);
+     Runner_handlePendingRoomChange(runner);
+diff --git a/src/runner.h b/src/runner.h
+index d3ebc56..f22f235 100644
+--- a/src/runner.h
++++ b/src/runner.h
+@@ -760,6 +760,8 @@ struct Runner {
+     int32_t applicationSurfaceId;
+     void (*setWindowTitle)(const char* title);
+     bool (*getWindowSize)(int32_t* outW, int32_t* outH);
++    // Size of the screen for display_get_width/height; false (or unset) falls back to 640x480
++    bool (*getDisplaySize)(int32_t* outW, int32_t* outH);
+     void (*setWindowSize)(int32_t width, int32_t height);
+     bool (*getWindowPosition)(int32_t* outX, int32_t* outY);
+     void (*setWindowPosition)(int32_t x, int32_t y);
+diff --git a/src/vm_builtins.c b/src/vm_builtins.c
+index bce28c2..7a291be 100644
+--- a/src/vm_builtins.c
++++ b/src/vm_builtins.c
+@@ -13925,8 +13925,23 @@ static RValue builtin_color_get_value(MAYBE_UNUSED VMContext* ctx, RValue* args,
+ }
+ 
+ // Display stubs
+-STUB_RETURN_VALUE(display_get_width, 640.0)
+-STUB_RETURN_VALUE(display_get_height, 480.0)
++static RValue builtin_display_get_width(VMContext* ctx, MAYBE_UNUSED RValue* args, MAYBE_UNUSED int32_t argCount) {
++    Runner* runner = ctx->runner;
++    int32_t w = 0;
++    int32_t h = 0;
++    if (runner != nullptr && runner->getDisplaySize != nullptr && runner->getDisplaySize(&w, &h)) return RValue_makeReal((GMLReal) w);
++    logStubbedFunction(ctx, "display_get_width");
++    return RValue_makeReal(640.0);
++}
++
++static RValue builtin_display_get_height(VMContext* ctx, MAYBE_UNUSED RValue* args, MAYBE_UNUSED int32_t argCount) {
++    Runner* runner = ctx->runner;
++    int32_t w = 0;
++    int32_t h = 0;
++    if (runner != nullptr && runner->getDisplaySize != nullptr && runner->getDisplaySize(&w, &h)) return RValue_makeReal((GMLReal) h);
++    logStubbedFunction(ctx, "display_get_height");
++    return RValue_makeReal(480.0);
++}
+ 
+ static int32_t resolveGuiWidth(Runner* runner) {
+     if (runner->guiWidth > 0) return runner->guiWidth;

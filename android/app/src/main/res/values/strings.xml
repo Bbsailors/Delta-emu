@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">Soul Hub</string>
+    <string name="start_game">Oyna</string>
+    <string name="start_credits">Emeği Geçenler</string>
+    <string name="start_save_editor">Kayıt Düzenleyici</string>
+    <string name="start_mods">Modlar</string>
+    <string name="start_saves">Kayıtlar</string>
+    <string name="start_settings">Ayarlar</string>
+    <string name="start_no_games">APK içinde oyun bulunamadı (assets/game/data.win)</string>
+    <string name="start_load_failed">Oyun yüklenemedi: %1$s</string>
+</resources>

@@ -1,0 +1,31 @@
+# Build output and caches
+.gradle/
+.kotlin/
+build/
+app/.cxx/
+*.apk
+*.aab
+
+# Machine specific settings and signing keys (never commit these)
+local.properties
+keystore.properties
+*.jks
+*.keystore
+
+# IDE files
+.idea/
+*.iml
+.DS_Store
+
+# Games are not part of the source code, they only ship inside the release APKs
+app/src/main/assets/game*/
+# Start screen logo and description of each game (game specific, like the games themselves)
+app/src/main/assets/launcher/
+
+
+# Not ours to redistribute: footage/sprites from the games, a video of a real person, the translation
+# team's credits list and the built save editor (contains game sprites). Rebuild or add them locally.
+app/src/main/res/raw/menu_background.mp4
+app/src/main/res/raw/corba.mp4
+app/src/main/assets/credits.txt
+app/src/main/assets/saveeditor/

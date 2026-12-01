@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Soul Hub icon: a pixel heart made of the seven soul colors, red at the core and the other six around it. Generated, kept inside the adaptive icon's 66dp safe zone -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#FF2A2A" android:pathData="M43.5,41.75h7v3.5h-7zM57.5,41.75h7v3.5h-7zM43.5,45.25h21v3.5h-21zM43.5,48.75h21v3.5h-21zM43.5,52.25h21v3.5h-21zM47,55.75h14v3.5h-14zM50.5,59.25h7v3.5h-7z" />
+    <path android:fillColor="#FF9A1F" android:pathData="M61,31.25h14v3.5h-14zM57.5,34.75h21v3.5h-21zM54,38.25h21v3.5h-21zM54,41.75h3.5v3.5h-3.5zM64.5,41.75h3.5v3.5h-3.5z" />
+    <path android:fillColor="#FFE81F" android:pathData="M75,38.25h7v3.5h-7zM68,41.75h14v3.5h-14zM64.5,45.25h17.5v3.5h-17.5zM64.5,48.75h17.5v3.5h-17.5zM64.5,52.25h14v3.5h-14zM64.5,55.75h10.5v3.5h-10.5zM68,59.25h3.5v3.5h-3.5z" />
+    <path android:fillColor="#2EC94B" android:pathData="M61,55.75h3.5v3.5h-3.5zM57.5,59.25h10.5v3.5h-10.5zM54,62.75h14v3.5h-14zM54,66.25h10.5v3.5h-10.5zM54,69.75h7v3.5h-7zM54,73.25h3.5v3.5h-3.5z" />
+    <path android:fillColor="#3FE3F2" android:pathData="M43.5,55.75h3.5v3.5h-3.5zM40,59.25h10.5v3.5h-10.5zM40,62.75h14v3.5h-14zM43.5,66.25h10.5v3.5h-10.5zM47,69.75h7v3.5h-7zM50.5,73.25h3.5v3.5h-3.5z" />
+    <path android:fillColor="#2E5BFF" android:pathData="M26,38.25h7v3.5h-7zM26,41.75h14v3.5h-14zM26,45.25h17.5v3.5h-17.5zM26,48.75h17.5v3.5h-17.5zM29.5,52.25h14v3.5h-14zM33,55.75h10.5v3.5h-10.5zM36.5,59.25h3.5v3.5h-3.5z" />
+    <path android:fillColor="#C33BD6" android:pathData="M33,31.25h14v3.5h-14zM29.5,34.75h21v3.5h-21zM33,38.25h21v3.5h-21zM40,41.75h3.5v3.5h-3.5zM50.5,41.75h3.5v3.5h-3.5z" />
+</vector>
